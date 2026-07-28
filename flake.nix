@@ -19,15 +19,32 @@
     in
     {
       devShells = forEachSystem (pkgs: {
-        default = pkgs.mkShell {
-          packages = with pkgs; [
-            bun
-            nodejs_20
-            pkg-config
-            openssl
-            git
-          ];
-        };
+        default =
+          let
+            # Pin bun to the repo packageManager version. DevShell-only so the
+            # hashed production build (nix/node_modules.nix) keeps using nixpkgs bun.
+            pkgs' = pkgs.extend (final: prev: {
+              bun = final.callPackage ./nix/bun.nix { };
+            });
+          in
+          pkgs'.mkShell {
+            packages = with pkgs'; [
+              bun
+              nodejs_24
+              (python3.withPackages (p: [ p.setuptools ]))
+              pkg-config
+              openssl
+              git
+              ripgrep
+            ];
+            shellHook = ''
+              echo "opencode dev · bun $(bun --version)"
+              if [ ! -d node_modules ]; then
+                echo "node_modules missing → bun install"
+                bun install
+              fi
+            '';
+          };
       });
 
       overlays = {
@@ -60,6 +77,9 @@
           opencode = pkgs.callPackage ./nix/opencode.nix {
             inherit node_modules;
           };
+          # Bun pinned to the repo packageManager version (nixpkgs lags behind).
+          # Vendored nixpkgs derivation; standalone verification target.
+          bun = pkgs.callPackage ./nix/bun.nix { };
           opencode-desktop = pkgs.callPackage ./nix/desktop.nix {
             inherit opencode;
           };
