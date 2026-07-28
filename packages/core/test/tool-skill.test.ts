@@ -88,9 +88,11 @@ describe("SkillTool", () => {
               }),
             ).toEqual({
               type: "text",
-              value: SkillTool.toModelOutput(info, [reference]),
+              value: SkillTool.toModelOutput(info, [{ path: reference, snippet: "reference" }]),
             })
-            expect(SkillTool.toModelOutput(info, [reference])).toContain(`Base directory for this skill: ${directory}`)
+            expect(SkillTool.toModelOutput(info, [{ path: reference, snippet: "reference" }])).toContain(
+              `Base directory for this skill: ${directory}`,
+            )
             expect(
               yield* settleTool(registry, {
                 sessionID,
@@ -98,7 +100,7 @@ describe("SkillTool", () => {
                 call: { type: "tool-call", id: "call-skill-overflow", name: "skill", input: { name: "effect" } },
               }),
             ).toMatchObject({
-              result: { type: "text", value: SkillTool.toModelOutput(info, [reference]) },
+              result: { type: "text", value: SkillTool.toModelOutput(info, [{ path: reference, snippet: "reference" }]) },
               output: { structured: { name: "effect" } },
             })
             expect(assertions).toMatchObject([

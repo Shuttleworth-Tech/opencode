@@ -12,7 +12,23 @@ import { Tool } from "./tool"
 import { Tools } from "./tools"
 
 export const name = "skill"
-const FILE_LIMIT = 10
+
+// Hard caps for the file scan. The list of files is no longer truncated
+// (every file in the skill directory is surfaced to the model), but the
+// number of files that get an inline text preview is capped to keep token
+// cost bounded for skills with many resources.
+const SNIPPET_LINES = 30 // First N lines of each text file shown inline
+const SNIPPET_MAX_FILES = 20 // Beyond this, files are listed path-only
+
+/**
+ * A skill file entry. `snippet` is the first {@link SNIPPET_LINES} lines of
+ * the file when it is a small text/markdown file; `undefined` for binaries,
+ * large files, or files beyond {@link SNIPPET_MAX_FILES}.
+ */
+export type FileEntry = {
+  path: string
+  snippet?: string
+}
 
 export const Input = Schema.Struct({
   name: Schema.String.annotate({ description: "The name of the skill from the available skills list" }),
@@ -32,8 +48,12 @@ export const description = [
   "The skill name must match one of the available skills in the system context.",
 ].join("\n")
 
-export const toModelOutput = (skill: SkillV2.Info, files: ReadonlyArray<string>) => {
+export const toModelOutput = (skill: SkillV2.Info, files: ReadonlyArray<FileEntry>) => {
   const directory = path.dirname(skill.location)
+  const fileLines = files.map((file) => {
+    if (file.snippet === undefined) return `<file>${file.path}</file>`
+    return `<file path="${file.path}">\n${file.snippet}\n</file>`
+  })
   return [
     `<skill_content name="${skill.name}">`,
     `# Skill: ${skill.name}`,
@@ -42,10 +62,11 @@ export const toModelOutput = (skill: SkillV2.Info, files: ReadonlyArray<string>)
     "",
     `Base directory for this skill: ${directory}`,
     "Relative paths in this skill (e.g., scripts/, reference/) are relative to this base directory.",
-    "Note: file list is sampled.",
+    "When a file below is relevant to your task, read its FULL content using the Read tool.",
+    "Text previews below show only the first 30 lines; binaries and overflow files are listed path-only.",
     "",
     "<skill_files>",
-    ...files.map((file) => `<file>${file}</file>`),
+    ...fileLines,
     "</skill_files>",
     "</skill_content>",
   ].join("\n")
@@ -82,13 +103,30 @@ const layer = Layer.effectDiscard(
                   source: { type: "tool", messageID: context.assistantMessageID, callID: context.toolCallID },
                 })
                 const directory = path.dirname(skill.location)
-                const files =
+                const allPaths =
                   path.basename(skill.location) === "SKILL.md"
                     ? (yield* fs.glob("**/*", { cwd: directory, absolute: true, include: "file", dot: true }))
                         .filter((file) => path.basename(file) !== "SKILL.md")
                         .toSorted()
-                        .slice(0, FILE_LIMIT)
                     : []
+                // Read a short text preview for the first N files so the model
+                // can decide whether a resource is relevant without a second
+                // tool round-trip. Files beyond the cap (and binaries / large
+                // files, which readFileStringSafe rejects) are listed path-only.
+                const snippetPaths = allPaths.slice(0, SNIPPET_MAX_FILES)
+                const snippets = yield* Effect.forEach(snippetPaths, (filePath) =>
+                  fs.readFileStringSafe(filePath).pipe(
+                    Effect.map((text) => {
+                      if (text === undefined) return { path: filePath }
+                      const lines = text.split("\n").slice(0, SNIPPET_LINES)
+                      const snippet = lines.length === SNIPPET_LINES ? lines.join("\n") : text.trim()
+                      return { path: filePath, snippet }
+                    }),
+                    Effect.catch(() => Effect.succeed<FileEntry>({ path: filePath })),
+                  ),
+                )
+                const tail: FileEntry[] = allPaths.slice(SNIPPET_MAX_FILES).map((filePath) => ({ path: filePath }))
+                const files: FileEntry[] = [...snippets, ...tail]
                 return {
                   name: skill.name,
                   directory,
