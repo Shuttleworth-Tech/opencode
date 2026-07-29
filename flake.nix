@@ -62,7 +62,15 @@
             };
           in
           rec {
-            opencode = final.callPackage ./nix/opencode.nix {
+            # opencode is packaged via bun2nix (promoted default). This auto-
+            # generates the deps set from bun.lock (opencode-deps.nix), avoiding
+            # manual hashes.json maintenance. Pinned to nix-community/bun2nix PR
+            # #101 head (rev aab1304); switch to a released bun2nix once #101
+            # merges upstream.
+            opencode = (final.extend bun2nix.overlays.default).callPackage ./nix/opencode-bun2nix.nix { };
+            # FOD (hashed node_modules) fallback — the previous default. Kept as
+            # a one-line revert target if the bun2nix path regresses.
+            opencode-fod = final.callPackage ./nix/opencode.nix {
               inherit node_modules;
             };
             opencode-desktop = final.callPackage ./nix/desktop.nix {
@@ -80,14 +88,15 @@
         in
         rec {
           default = opencode;
-          opencode = pkgs.callPackage ./nix/opencode.nix {
+          # opencode is packaged via bun2nix (promoted default). See overlays.default.
+          opencode = (pkgs.extend bun2nix.overlays.default).callPackage ./nix/opencode-bun2nix.nix { };
+          # FOD (hashed node_modules) fallback — the previous default.
+          opencode-fod = pkgs.callPackage ./nix/opencode.nix {
             inherit node_modules;
           };
           # Bun pinned to the repo packageManager version (nixpkgs lags behind).
           # Vendored nixpkgs derivation; standalone verification target.
           bun = pkgs.callPackage ./nix/bun.nix { };
-          # Additive bun2nix packaging path (experimental; pending nix-community/bun2nix#101).
-          opencode-bun2nix = (pkgs.extend bun2nix.overlays.default).callPackage ./nix/opencode-bun2nix.nix { };
           opencode-desktop = pkgs.callPackage ./nix/desktop.nix {
             inherit opencode;
           };
