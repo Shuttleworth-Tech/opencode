@@ -19,6 +19,7 @@ export const name = "skill"
 // cost bounded for skills with many resources.
 const SNIPPET_LINES = 30 // First N lines of each text file shown inline
 const SNIPPET_MAX_FILES = 20 // Beyond this, files are listed path-only
+const SNIPPET_MAX_BYTES = 64 * 1024 // Files larger than this are listed path-only
 
 /**
  * A skill file entry. `snippet` is the first {@link SNIPPET_LINES} lines of
@@ -29,6 +30,25 @@ export type FileEntry = {
   path: string
   snippet?: string
 }
+
+/**
+ * Read a short text preview of a file. Returns `undefined` for binaries
+ * (NUL-byte detection), files larger than {@link SNIPPET_MAX_BYTES}, or any
+ * read error — those are surfaced path-only. Mirrors the V1 (TUI) readSnippet
+ * in packages/opencode/src/tool/skill.ts so both skill tools share identical
+ * guard semantics.
+ */
+const readSnippet = (fs: FSUtil.Interface, filePath: string): Effect.Effect<string | undefined> =>
+  fs.readFile(filePath).pipe(
+    Effect.map((bytes) => {
+      if (bytes.byteLength > SNIPPET_MAX_BYTES) return undefined
+      if (bytes.includes(0)) return undefined // binary
+      const text = new TextDecoder().decode(bytes)
+      const lines = text.split("\n").slice(0, SNIPPET_LINES)
+      return lines.length === SNIPPET_LINES ? lines.join("\n") : text.trim()
+    }),
+    Effect.catch(() => Effect.succeed<string | undefined>(undefined)),
+  )
 
 export const Input = Schema.Struct({
   name: Schema.String.annotate({ description: "The name of the skill from the available skills list" }),
@@ -112,18 +132,15 @@ const layer = Layer.effectDiscard(
                 // Read a short text preview for the first N files so the model
                 // can decide whether a resource is relevant without a second
                 // tool round-trip. Files beyond the cap (and binaries / large
-                // files, which readFileStringSafe rejects) are listed path-only.
+                // files, which readSnippet rejects) are listed path-only.
                 const snippetPaths = allPaths.slice(0, SNIPPET_MAX_FILES)
-                const snippets = yield* Effect.forEach(snippetPaths, (filePath) =>
-                  fs.readFileStringSafe(filePath).pipe(
-                    Effect.map((text) => {
-                      if (text === undefined) return { path: filePath }
-                      const lines = text.split("\n").slice(0, SNIPPET_LINES)
-                      const snippet = lines.length === SNIPPET_LINES ? lines.join("\n") : text.trim()
-                      return { path: filePath, snippet }
-                    }),
-                    Effect.catch(() => Effect.succeed<FileEntry>({ path: filePath })),
-                  ),
+                const snippets = yield* Effect.forEach(
+                  snippetPaths,
+                  (filePath): Effect.Effect<FileEntry> =>
+                    readSnippet(fs, filePath).pipe(
+                      Effect.map((snippet) => (snippet === undefined ? { path: filePath } : { path: filePath, snippet })),
+                    ),
+                  { concurrency: "unbounded" },
                 )
                 const tail: FileEntry[] = allPaths.slice(SNIPPET_MAX_FILES).map((filePath) => ({ path: filePath }))
                 const files: FileEntry[] = [...snippets, ...tail]
