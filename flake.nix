@@ -3,10 +3,16 @@
 
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixpkgs-unstable";
+    # Experimental: pending nix-community/bun2nix#101 merge. Pins the PR head so
+    # the additive .#opencode-bun2nix path can parse this repo's github/tarball deps.
+    bun2nix = {
+      url = "github:nix-community/bun2nix/aab1304b92ab5bd5dc4a1a5fc6ba108d166509da";
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
   };
 
   outputs =
-    { self, nixpkgs, ... }:
+    { self, nixpkgs, bun2nix, ... }:
     let
       systems = [
         "aarch64-linux"
@@ -80,6 +86,8 @@
           # Bun pinned to the repo packageManager version (nixpkgs lags behind).
           # Vendored nixpkgs derivation; standalone verification target.
           bun = pkgs.callPackage ./nix/bun.nix { };
+          # Additive bun2nix packaging path (experimental; pending nix-community/bun2nix#101).
+          opencode-bun2nix = (pkgs.extend bun2nix.overlays.default).callPackage ./nix/opencode-bun2nix.nix { };
           opencode-desktop = pkgs.callPackage ./nix/desktop.nix {
             inherit opencode;
           };
